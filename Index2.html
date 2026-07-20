@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no"/>
+  <title>Angry Birds Sederhana</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      background: #1a1a2e;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: Arial, sans-serif;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #ui {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+      max-width: 500px;
+      padding: 8px 12px;
+      background: rgba(0,0,0,0.4);
+      border-radius: 10px;
+      margin-bottom: 8px;
+      color: white;
+    }
+
+    #ui span {
+      font-size: 16px;
+      font-weight: bold;
+    }
+
+    #resetBtn {
+      background: #e74c3c;
+      color: white;
+      border: none;
+      padding: 6px 14px;
+      border-radius: 8px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    canvas {
+      border-radius: 15px;
+      border: 3px solid #fff3;
+      display: block;
+      touch-action: none;
+    }
+
+    #message {
+      margin-top: 10px;
+      font-size: 20px;
+      font-weight: bold;
+      color: #f1c40f;
+      text-align: center;
+      min-height: 30px;
+    }
+
+    #guide {
+      margin-top: 6px;
+      font-size: 13px;
+      color: #aaa;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+<div id="ui">
+  <span>🏆 Skor: <span id="scoreDisplay">0</span></span>
+  <span>🐦 Burung: <span id="birdDisplay">3</span></span>
+  <button id="resetBtn">🔄 Reset</button>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+<div id="message"></div>
+<div id="guide">Tahan & tarik burung merah, lalu lepaskan!</div>
+
+<script>
+// =====================
+// SETUP CANVAS
+// =====================
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+const maxW = Math.min(window.innerWidth - 20, 500);
+const maxH = Math.min(window.innerHeight - 160, 550);
+canvas.width = maxW;
+canvas.height = maxH;
+
+const W = canvas.width;
+const H = canvas.height;
+
+// =====================
+// KONSTANTA
+// =====================
+const GRAVITY = 0.35;
+const GROUND_Y = H - 40;
+const SLING_X = W * 0.22;
+const SLING_Y = GROUND_Y - 80;
+const BIRD_RADIUS = 18;
+const PIG_RADIUS = 20;
+const MAX_PULL = 90;
+
+// =====================
+// STATE GAME
+// =====================
+let score = 0;
+let birdsLeft = 3;
+let gameOver = false;
+let won = false;
+let message = "";
+
+// =====================
+// OBJEK BURUNG
+// =====================
+let bird = {
+  x: SLING_X,
+  y: SLING_Y,
+  vx: 0,
+  vy: 0,
+  radius: BIRD_RADIUS,
+  launched: false,
+  dead: false,
+  trail: []
+};
+
+// =====================
+// BABI / TARGET
+// =====================
+let pigs = [];
+
+function createPigs() {
+  pigs = [
+    {
+      x: W * 0.68,
+      y: GROUND_Y - PIG_RADIUS,
+      radius: PIG_RADIUS,
+      hp: 2,
+      maxHp: 2,
+      dead: false,
+      shake: 0
+    },
+    {
+      x: W * 0.78,
+      y: GROUND_Y - PIG_RADIUS,
+      radius: PIG_RADIUS,
+      hp: 2,
+      maxHp: 2,
+      dead: false,
+      shake: 0
+    },
+    {
+      x: W * 0.73,
+      y: GROUND_Y - PIG_RADIUS * 2 - 20,
+      radius: PIG_RADIUS,
+      hp: 1,
+      maxHp: 1,
+      dead: false,
+      shake: 0
+    }
+  ];
+}
+
+createPigs();
+
+// =====================
+// BALOK / RINTANGAN
+// =====================
+let blocks = [];
+
+function createBlocks() {
+  blocks = [
+    { x: W * 0.63, y: GROUND_Y - 60, w: 12, h: 60, broken: false },
+    { x: W * 0.83, y: GROUND_Y - 60, w: 12, h: 60, broken: false },
+    { x: W * 0.63, y: GROUND_Y - 72, w: W * 0.22, h: 12, broken: false }
+  ];
+}
+
+createBlocks();
+
+// =====================
+// INPUT SLINGSHOT
+// =====================
+let dragging = false;
+let dragX = 0;
+let dragY = 0;
+let pullX = 0;
+let pullY = 0;
+
+function getPos(e) {
+  const rect = canvas.getBoundingClientRect();
+  if (e.touches) {
+    return {
+      x: e.touches[0].clientX - rect.left,
+      y: e.touches[0].clientY - rect.top
+    };
+  }
+  return {
+    x: e.clientX - rect.left,
+    y: e.clientY - rect.top
+  };
+}
+
+function startDrag(e) {
+  e.preventDefault();
+  if (bird.launched || bird.dead || gameOver) return;
+  const pos = getPos(e);
+  const dx = pos.x - SLING_X;
+  const dy = pos.y - SLING_Y;
+  if (Math.sqrt(dx * dx + dy * dy) < 40) {
+    dragging = true;
+    dragX = pos.x;
+    dragY = pos.y;
+  }
+}
+
+function moveDrag(e) {
+  e.preventDefault();
+  if (!dragging) return;
+  const pos = getPos(e);
+  let dx = pos.x - SLING_X;
+  let dy = pos.y - SLING_Y;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  if (dist > MAX_PULL) {
+    dx = (dx / dist) * MAX_PULL;
+    dy = (dy / dist) * MAX_PULL;
+  }
+  pullX = dx;
+  pullY = dy;
+  bird.x = SLING_X + pullX;
+  bird.y = SLING_Y + pullY;
+}
+
+function endDrag(e) {
+  e.preventDefault();
+  if (!dragging) return;
+  dragging = false;
+
+  const power = 0.28;
+  bird.vx = -pullX * power;
+  bird.vy = -pullY * power;
+  bird.launched = true;
+  bird.trail = [];
+  pullX = 0;
+  pullY = 0;
+}
+
+canvas.addEventListener("mousedown", startDrag);
+canvas.addEventListener("mousemove", moveDrag);
+canvas.addEventListener("mouseup", endDrag);
+canvas.addEventListener("touchstart", startDrag, { passive: false });
+canvas.addEventListener("touchmove", moveDrag, { passive: false });
+canvas.addEventListener("touchend", endDrag, { passive: false });
+
+// =====================
+// PARTIKEL
+// =====================
+let particles = [];
+
+function spawnParticles(x, y, color, count) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = Math.random() * 4 + 1;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 2,
+      life: 1,
+      decay: Math.random() * 0.04 + 0.02,
+      radius: Math.random() * 5 + 2,
+      color
+    });
+  }
+}
+
+function updateParticles() {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.15;
+    p.life -= p.decay;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    ctx.save();
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// =====================
+// RESET GAME
+// =====================
+function resetGame() {
+  score = 0;
+  birdsLeft = 3;
+  gameOver = false;
+  won = false;
+  message = "";
+  particles = [];
+  createPigs();
+  createBlocks();
+  resetBird();
+  document.getElementById("message").textContent = "";
+  document.getElementById("scoreDisplay").textContent = "0";
+  document.getElementById("birdDisplay").textContent = "3";
+}
+
+function resetBird() {
+  bird.x = SLING_X;
+  bird.y = SLING_Y;
+  bird.vx = 0;
+  bird.vy = 0;
+  bird.launched = false;
+  bird.dead = false;
+  bird.trail = [];
+  pullX = 0;
+  pullY = 0;
+  dragging = false;
+}
+
+document.getElementById("resetBtn").addEventListener("click", resetGame);
+
+// =====================
+// UPDATE FISIKA
+// =====================
+function updateBird() {
+  if (!bird.launched || bird.dead) return;
+
+  bird.trail.push({ x: bird.x, y: bird.y });
+  if (bird.trail.length > 18) bird.trail.shift();
+
+  bird.vy += GRAVITY;
+  bird.x += bird.vx;
+  bird.y += bird.vy;
+
+  // Cek tanah
+  if (bird.y + bird.radius >= GROUND_Y) {
+    bird.y = GROUND_Y - bird.radius;
+    bird.vy *= -0.35;
+    bird.vx *= 0.7;
+    spawnParticles(bird.x, GROUND_Y, "#e67e22", 8);
+    if (Math.abs(bird.vy) < 1.5) {
+      bird.dead = true;
+      nextBird();
+    }
+  }
+
+  // Keluar layar kiri/kanan
+  if (bird.x > W + 50 || bird.x < -50) {
+    bird.dead = true;
+    nextBird();
+  }
+
+  // Cek tabrakan dengan babi
+  for (const pig of pigs) {
+    if (pig.dead) continue;
+    const dx = bird.x - pig.x;
+    const dy = bird.y - pig.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist < bird.radius + pig.radius) {
+      pig.hp--;
+      pig.shake = 10;
+      spawnParticles(pig.x, pig.y, "#2ecc71", 12);
+      bird.vx *= -0.3;
+      bird.vy *= -0.3;
+      if (pig.hp <= 0) {
+        pig.dead = true;
+        score += 100;
+        spawnParticles(pig.x, pig.y, "#f1c40f", 20);
+        document.getElementById("scoreDisplay").textContent = score;
+      }
+    }
+  }
+
+  // Cek tabrakan dengan balok
+  for (const block of blocks) {
+    if (block.broken) continue;
+    if (
+      bird.x + bird.radius > block.x &&
+      bird.x - bird.radius < block.x + block.w &&
+      bird.y + bird.radius > block.y &&
+      bird.y - bird.radius < block.y + block.h
+    ) {
+      block.broken = true;
+      spawnParticles(block.x + block.w / 2, block.y + block.h / 2, "#8B4513", 15);
+      bird.vx *= 0.4;
+      bird.vy *= -0.4;
+      score += 20;
+      document.getElementById("scoreDisplay").textContent = score;
+    }
+  }
+}
+
+function nextBird() {
+  birdsLeft--;
+  document.getElementById("birdDisplay").textContent = Math.max(0, birdsLeft);
+
+  const alivePigs = pigs.filter(p => !p.dead);
+
+  if (alivePigs.length === 0) {
+    won = true;
+    gameOver = true;
+    score += birdsLeft * 50;
+    document.getElementById("scoreDisplay").textContent = score;
+    document.getElementById("message").textContent =
+      "🎉 Menang! Skor: " + score;
+    return;
+  }
+
+  if (birdsLeft <= 0) {
+    gameOver = true;
+    document.getElementById("message").textContent =
+      "😢 Kalah! Babi masih ada " + alivePigs.length;
+    return;
+  }
+
+  setTimeout(() => {
+    resetBird();
+  }, 1200);
+}
+
+// =====================
+// GAMBAR LATAR
+// =====================
+function drawBackground() {
+  // Langit gradien
+  const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+  sky.addColorStop(0, "#87ceeb");
+  sky.addColorStop(1, "#d4f1ff");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, GROUND_Y);
+
+  // Awan
+  drawCloud(W * 0.15, H * 0.1, 40);
+  drawCloud(W * 0.5, H * 0.07, 55);
+  drawCloud(W * 0.8, H * 0.13, 35);
+
+  // Tanah
+  const ground = ctx.createLinearGradient(0, GROUND_Y, 0, H);
+  ground.addColorStop(0, "#5d8a3c");
+  ground.addColorStop(0.2, "#4a7a2e");
+  ground.addColorStop(1, "#3a5e20");
+  ctx.fillStyle = ground;
+  ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+
+  // Garis rumput
+  ctx.strokeStyle = "#6dbf47";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, GROUND_Y);
+  ctx.lineTo(W, GROUND_Y);
+  ctx.stroke();
+}
+
+function drawCloud(x, y, size) {
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.beginPath();
+  ctx.arc(x, y, size * 0.6, 0, Math.PI * 2);
+  ctx.arc(x + size * 0.5, y - size * 0.1, size * 0.45, 0, Math.PI * 2);
+  ctx.arc(x + size, y, size * 0.55, 0, Math.PI * 2);
+  ctx.arc(x + size * 0.5, y + size * 0.3, size * 0.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// =====================
+// GAMBAR KETAPEL
+// =====================
+function drawSlingshot() {
+  // Tiang kiri
+  ctx.fillStyle = "#5D3A1A";
+  ctx.fillRect(SLING_X - 18, SLING_Y - 10, 8, GROUND_Y - SLING_Y + 10);
+  // Tiang kanan
+  ctx.fillRect(SLING_X + 10, SLING_Y - 10, 8, GROUND_Y - SLING_Y + 10);
+
+  // Kepala ketapel Y
+  ctx.strokeStyle = "#3d2000";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(SLING_X - 14, SLING_Y - 10);
+  ctx.lineTo(SLING_X, SLING_Y - 25);
+  ctx.lineTo(SLING_X + 14, SLING_Y - 10);
+  ctx.stroke();
+
+  // Karet ketapel
+  if (!bird.launched && !bird.dead) {
+    ctx.strokeStyle = "#8B6914";
+    ctx.lineWidth = 3;
+
+    ctx.beginPath();
+    ctx.moveTo(SLING_X - 10, SLING_Y - 20);
+    ctx.lineTo(bird.x, bird.y);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(SLING_X + 10, SLING_Y - 20);
+    ctx.lineTo(bird.x, bird.y);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = "#8B6914";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(SLING_X - 10, SLING_Y - 20);
+    ctx.lineTo(SLING_X, SLING_Y - 20);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(SLING_X + 10, SLING_Y - 20);
+    ctx.lineTo(SLING_X, SLING_Y - 20);
+    ctx.stroke();
+  }
+}
+
+// =====================
+// GAMBAR JEJAK
+// =====================
+function drawTrail() {
+  for (let i = 0; i < bird.trail.length; i++) {
+    const alpha = (i / bird.trail.length) * 0.5;
+    const r = (i / bird.trail.length) * (BIRD_RADIUS * 0.6);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = "#ff6b6b";
+    ctx.beginPath();
+    ctx.arc(bird.trail[i].x, bird.trail[i].y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// =====================
+// GAMBAR BURUNG
+// =====================
+function drawBird() {
+  if (bird.dead) return;
+
+  // Bayangan
+  ctx.save();
+  ctx.globalAlpha = 0.2;
+  ctx.fillStyle = "#000";
+  ctx.beginPath();
+  ctx.ellipse(bird.x, GROUND_Y + 5, BIRD_RADIUS, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Badan
+  const grad = ctx.createRadialGradient(
+    bird.x - 5, bird.y - 5, 2,
+    bird.x, bird.y, BIRD_RADIUS
+  );
+  grad.addColorStop(0, "#ff8a8a");
+  grad.addColorStop(1, "#c0392b");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(bird.x, bird.y, BIRD_RADIUS, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Alis marah
+  ctx.strokeStyle = "#2c0000";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(bird.x - 10, bird.y - 8);
+  ctx.lineTo(bird.x - 2, bird.y - 5);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(bird.x + 10, bird.y - 8);
+  ctx.lineTo(bird.x + 2, bird.y - 5);
+  ctx.stroke();
+
+  // Mata
+  ctx.fillStyle = "white";
+  ctx.beginPath();
+  ctx.arc(bird.x - 5, bird.y - 4, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(bird.x + 5, bird.y - 4, 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#111";
+  ctx.beginPath();
+  ctx.arc(bird.x - 4, bird.y - 4, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(bird.x + 6, bird.y - 4, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Paruh
+  ctx.fillStyle = "#f39c12";
+  ctx.beginPath();
+  ctx.moveTo(bird.x - 3, bird.y + 2);
+  ctx.lineTo(bird.x + 3, bird.y + 2);
+  ctx.lineTo(bird.x, bird.y + 8);
+  ctx.closePath();
+  ctx.fill();
+
+  // Jambul
+  ctx.fillStyle = "#c0392b";
+  ctx.beginPath();
+  ctx.moveTo(bird.x - 4, bird.y - BIRD_RADIUS);
+  ctx.lineTo(bird.x, bird.y - BIRD_RADIUS - 10);
+  ctx.lineTo(bird.x + 4, bird.y - BIRD_RADIUS);
+  ctx.closePath();
+  ctx.fill();
+
+  // Tanda arah saat ditarik
+  if (dragging) {
+    ctx.strokeStyle = "rgba(255,255,0,0.5)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(bird.x, bird.y);
+    const previewSteps = 15;
+    let px = bird.x;
+    let py = bird.y;
+    let pvx = -pullX * 0.28;
+    let pvy = -pullY * 0.28;
+    for (let i = 0; i < previewSteps; i++) {
+      pvy += GRAVITY;
+      px += pvx;
+      py += pvy;
+      ctx.lineTo(px, py);
+      if (py > GROUND_Y) break;
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+// =====================
+// GAMBAR BABI
+// =====================
+function drawPigs() {
+  for (const pig of pigs) {
+    if (pig.dead) continue;
+
+    const ox = pig.shake > 0 ? (Math.random() - 0.5) * 4 : 0;
+    if (pig.shake > 0) pig.shake--;
+
+    ctx.save();
+    ctx.translate(pig.x + ox, pig.y);
+
+    // Bayangan
+    ctx.save();
+    ctx.globalAlpha = 0.2;
+    ctx.fillStyle = "#000";
+    ctx.beginPath();
+    ctx.ellipse(0, pig.radius, pig.radius, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Badan
+    const grad = ctx.createRadialGradient(-4, -4, 2, 0, 0, pig.radius);
+    grad.addColorStop(0, "#80ed80");
+    grad.addColorStop(1, "#27ae60");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, pig.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Moncong
+    ctx.fillStyle = "#5dbb63";
+    ctx.beginPath();
+    ctx.ellipse(0, 6, 8, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hidung
+    ctx.fillStyle = "#3a8a40";
+    ctx.beginPath();
+    ctx.arc(-3, 6, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(3, 6, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Mata
+    ctx.fillStyle = "white";
+    ctx.beginPath();
+    ctx.arc(-7, -4, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(7, -4, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#111";
+    ctx.beginPath();
+    ctx.arc(-6, -4, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(8, -4, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // HP bar
+    const barW = pig.radius * 2;
+    const barX = -pig.radius;
+    const barY = -pig.radius - 12;
+    ctx.fillStyle = "#e74c3c";
+    ctx.fillRect(barX, barY, barW, 5);
+    ctx.fillStyle = "#2ecc71";
+    ctx.fillRect(barX, barY, barW * (pig.hp / pig.maxHp), 5);
+
+    ctx.restore();
+  }
+}
+
+// =====================
+// GAMBAR BALOK
+// =====================
+function drawBlocks() {
+  for (const b of blocks) {
+    if (b.broken) continue;
+
+    const grad = ctx.createLinearGradient(b.x, b.y, b.x + b.w, b.y + b.h);
+    grad.addColorStop(0, "#d4a96a");
+    grad.addColorStop(1, "#8B6914");
+    ctx.fillStyle = grad;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+
+    ctx.strokeStyle = "#5c3d0a";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(b.x, b.y, b.w, b.h);
+
+    // Serat kayu
+    ctx.strokeStyle = "rgba(255,255,255,0.15)";
+    ctx.lineWidth = 1;
+    for (let i = 4; i < b.h; i += 6) {
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y + i);
+      ctx.lineTo(b.x + b.w, b.y + i);
+      ctx.stroke();
+    }
+  }
+}
+
+// =====================
+// GAMBAR INDIKATOR BURUNG SISA
+// =====================
+function drawBirdQueue() {
+  const leftBirds = Math.max(0, birdsLeft - (bird.launched ? 0 : 1));
+  for (let i = 0; i < leftBirds; i++) {
+    ctx.fillStyle = "#c0392b";
+    ctx.beginPath();
+    ctx.arc(20 + i * 28, GROUND_Y + 22, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "white";
+    ctx.beginPath();
+    ctx.arc(16 + i * 28, GROUND_Y + 19, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// =====================
+// LOOP UTAMA
+// =====================
+function gameLoop() {
+  ctx.clearRect(0, 0, W, H);
+
+  drawBackground();
+  drawBlocks();
+  drawSlingshot();
+  drawTrail();
+  drawBird();
+  drawPigs();
+  drawParticles();
+  drawBirdQueue();
+
+  if (!gameOver) {
+    updateBird();
+    updateParticles();
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+gameLoop();
+</script>
+</body>
+</html>
